@@ -11,10 +11,11 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=gcp-env.sh
 source "$root/scripts/gcp-env.sh"
 
-# 매일 새벽 3시(KST)
-SCHEDULE="0 3 * * *"
-# 매주 월요일 아침 7시(KST). 지난주 월요일부터 어제(일요일)까지의 대화를 요약한다.
-WEEKLY_SCHEDULE="0 7 * * 1"
+# 매일 아침 6시 30분(KST)
+SCHEDULE="30 6 * * *"
+# 매주 월요일 아침 6시(KST). 지난주 월요일부터 어제(일요일)까지의 대화를 요약한다.
+# 일일 배치보다 30분 먼저 실행해서, 밴드에 올린 요약 글의 책을 그날 일일 배치가 사이트에 싣게 한다.
+WEEKLY_SCHEDULE="0 6 * * 1"
 ALERT_EMAIL="${ALERT_EMAIL:-$(gcloud config get-value account 2>/dev/null)}"
 
 echo "== 배치 Job 실행 권한 =="

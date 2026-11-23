@@ -33,24 +33,16 @@ const (
 // ErrRefused는 Claude가 요약을 거절했다는 뜻이다.
 var ErrRefused = errors.New("claude가 대화방 요약을 거절했습니다")
 
-// BookFinder는 사이트에 있는 책을 찾는다. *store.Store가 구현한다.
-type BookFinder interface {
-	FindBook(ctx context.Context, b book.Book) (id int64, ok bool, err error)
-}
-
 // Summarizer는 대화방 주간 요약을 만든다.
 type Summarizer struct {
 	api    claude.MessageAPI
 	search claude.Searcher
 	titles TitleFetcher
-	books  BookFinder
-	site   string
 }
 
-// New는 Summarizer를 만든다. titles가 nil이면 링크 제목을 읽지 않고, books가 nil이면 사이트의 책 링크를 붙이지 않는다.
-// siteURL은 책 상세 화면 주소의 앞부분(https://abc-lib.web.app)이다.
-func New(api claude.MessageAPI, search claude.Searcher, titles TitleFetcher, books BookFinder, siteURL string) *Summarizer {
-	return &Summarizer{api: api, search: search, titles: titles, books: books, site: strings.TrimRight(siteURL, "/")}
+// New는 Summarizer를 만든다. titles가 nil이면 링크 제목을 읽지 않는다.
+func New(api claude.MessageAPI, search claude.Searcher, titles TitleFetcher) *Summarizer {
+	return &Summarizer{api: api, search: search, titles: titles}
 }
 
 // Input은 요약할 기간과 메시지다. 메시지는 kakao.Week로 거르고 정렬한 것이다.
@@ -82,8 +74,6 @@ type Book struct {
 	// Purchase는 교보문고 상품 주소다. 상품을 확정하지 못하면 교보문고 검색 주소이고 Searched가 참이다.
 	Purchase string
 	Searched bool
-	// Page는 사이트의 책 상세 화면 주소다. 사이트에 없는 책이면 비어 있다.
-	Page string
 }
 
 // SharedLink는 어느 책에도 넣지 않은 링크다.
@@ -143,7 +133,7 @@ func (s *Summarizer) Summarize(ctx context.Context, in Input) (Summary, error) {
 		return sum, fmt.Errorf("요약 결과를 읽지 못했습니다: %w", err)
 	}
 	var used []bool
-	sum.Books, used = s.pickBooks(ctx, r.Books, links, eds)
+	sum.Books, used = pickBooks(r.Books, links, eds)
 	sum.Links = sharedLinks(r.Links, links, used)
 	sum.Keywords = keywords(r.Keywords)
 	return sum, nil
@@ -190,7 +180,7 @@ func clock(m kakao.Message, at time.Time) string {
 //   - 상품 링크와 검색 결과에 없던 상품 번호, ISBN은 버린다.
 //   - 같은 작품이 두 번 나오면 처음 것만 쓴다. 상품 링크로 가리킨 판본은 ISBN이 다르면 다른 책이다.
 //   - 링크 번호는 처음 나온 책 하나에만 붙인다. 책에 붙은 서점 링크는 교보문고 구매 링크로 대신한다.
-func (s *Summarizer) pickBooks(ctx context.Context, rbs []resultBook, links []Link, eds *claude.Editions) ([]Book, []bool) {
+func pickBooks(rbs []resultBook, links []Link, eds *claude.Editions) ([]Book, []bool) {
 	used := make([]bool, len(links))
 	type picked struct {
 		book   book.Book
@@ -221,7 +211,6 @@ func (s *Summarizer) pickBooks(ctx context.Context, rbs []resultBook, links []Li
 			}
 			sb.Links = append(sb.Links, links[no-1])
 		}
-		sb.Page = s.page(ctx, b)
 		out = append(out, sb)
 	}
 	return out, used
@@ -237,19 +226,6 @@ func purchaseLink(b book.Book) (link string, searched bool) {
 		query += " " + b.Authors[0]
 	}
 	return kyobo.SearchURL(strings.TrimSpace(query)), true
-}
-
-// page는 사이트의 책 상세 화면 주소다. 사이트에 없는 책이면 빈 문자열이다.
-// 사이트 링크는 덤이라서 조회에 실패해도 요약은 보낸다.
-func (s *Summarizer) page(ctx context.Context, b book.Book) string {
-	if s.books == nil || s.site == "" {
-		return ""
-	}
-	id, found, err := s.books.FindBook(ctx, b)
-	if err != nil || !found {
-		return ""
-	}
-	return fmt.Sprintf("%s/books/%d", s.site, id)
 }
 
 // sharedLinks는 어느 책에도 붙지 않은 링크를 모두 링크 모음에 넣는다. Claude가 붙인 제목과 설명이 있으면 쓴다.

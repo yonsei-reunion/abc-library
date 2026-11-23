@@ -120,7 +120,7 @@
 
 ## 대화방 주간 요약
 
-매주 월요일 07:00(KST)에 같은 배치 Job을 `batch weekly`로 실행해서, 카카오톡 ABC 대화방의 지난주(월~일) 대화를 정리한 글을 ABC 밴드에 올린다. 예전에 Hermes(Modal)가 Telegram으로 보내던 요약을 옮겨 왔다.
+매주 월요일 06:00(KST)에 같은 배치 Job을 `batch weekly`로 실행해서, 카카오톡 ABC 대화방의 지난주(월~일) 대화를 정리한 글을 ABC 밴드에 올린다. 일일 배치(06:30)보다 먼저 실행하므로, 요약 글에 실린 책은 그날 일일 배치가 읽어 사이트에 싣는다. 예전에 Hermes(Modal)가 Telegram으로 보내던 요약을 옮겨 왔다.
 
 1. 메시지는 운영자의 폰에서 kakao-to-google-sheet 앱(Android 접근성 서비스)이 대화방 화면을 읽어 Google 스프레드시트에 쌓는다. 배치는 시트에 붙은 Apps Script 웹 앱에 토큰과 함께 `action=messages&room=…&start=…&end=…`로 요청해서 JSON으로 받는다. 웹 앱은 보낸 날짜가 기간 안인 행과, 날짜를 모르지만 그 기간에 수집한 행을 돌려준다. 시트는 달마다 탭(`2026-10`)을 하나 두고, 이번 달과 지난 달 탭만 남긴다. 읽기 전에 `action=arrange`(POST)로 시트를 정리한다. 웹 앱이 보낸 날짜가 빈 메시지의 날짜를 같은 수집 묶음의 앞뒤 메시지와 시각으로 추정해 채우고(`date_inferred`), 탭마다 날짜와 시각 순서로 정렬한다. 정리에 실패하면 경고만 남기고 그대로 읽는다.
 2. 코드가 메시지의 보낸 시각을 정한다. 날짜와 시각을 알면 그대로, 날짜만 알면 수집 시각의 시:분을 붙이고, 시각만 알면 수집 시각 이전의 가장 가까운 그 시각, 둘 다 모르면 수집 시각이다. 그 날짜로 기간을 다시 거르고 시간순으로 놓고, 같은 날 같은 본문은 하나만 남긴다.
@@ -129,7 +129,7 @@
 5. 코드가 결과를 검증해서 글을 만든다.
    - 검색 결과와 상품 링크에 없던 ISBN과 상품 번호는 버린다. 상품을 확정하지 못한 책은 교보문고 검색 주소를 단다.
    - 링크는 처음 붙은 책 하나에만 붙이고, 책에 붙은 서점 링크는 교보문고 구매 링크로 대신한다. 어느 책에도 붙지 않은 링크는 모두 'URL 모음'에 넣는다.
-   - 사이트에 있는 책(ISBN이나 작품 키로 찾는다)이면 책 상세 화면 링크를 붙인다.
+   - 사이트의 책 상세 화면 링크는 붙이지 않는다.
 6. 밴드 게시글 목록에서 같은 기간 줄(`기간: 2026-10-19(월) ~ 2026-10-25(일)`)이 든 글을 찾고, 없으면 수집과 같은 밴드 세션으로 웹 화면의 글쓰기 창에 붙여넣기 이벤트로 글을 넣는다(줄마다 입력하면 편집기가 링크 미리보기를 만드는 동안 줄을 잃는다). 편집기가 주소마다 붙이는 링크 미리보기 카드는 손으로 올린 글처럼 남긴다. 카드는 주소마다 늦게 붙고 미리보기를 주지 않는 사이트도 있으므로, 카드 수가 주소 수에 이르거나 6초 동안 늘지 않을 때까지(최대 90초) 기다린 뒤 붙은 카드만으로 게시한다. 넣은 내용이 요약과 같은지 확인한 뒤 게시하고, 게시한 뒤 목록에서 다시 찾는다. ABC 밴드는 게시판을 고르지 않으면 글을 올리지 않으므로, 게시판 선택 창이 뜨면 `BAND_BOARD`(기본 `자유게시판`)를 고르고 확인을 누른다. 밴드는 확인을 누르면 글쓰기 창으로 돌아갈 뿐 글을 올리지 않으므로 게시 버튼을 한 번 더 누른다. 글쓰기 창이 90초 안에 닫히지 않으면 그동안 본 알림창 문구와 화면 상태(게시 버튼, 편집기 글자 수, 쓰기 창 밖의 안내)를 오류에 남긴다. 글 내용은 넣지 않는다. 글쓰기 설정은 바꾸지 않는다.
 
 - 기간의 메시지가 없으면 올리지 않는다. 시트를 읽지 못하거나 Claude가 거절하면 Job이 실패하고 알림 메일이 온다.
@@ -184,7 +184,7 @@ go run ./cmd/batch weekly -band-no <시험용 밴드 번호>   # 시험용 밴�
 | 비밀 값 | Secret Manager(`DB_PWD`, 밴드 `storageState`, Claude API 키, Google OAuth 클라이언트 보안 비밀, 세션 서명 값, 사용자 구별 키, 대화방 시트 웹 앱 주소와 토큰) |
 | Claude 인증 | 운영 배치는 Workload Identity Federation으로 Claude Console 조직의 `abc-library` 워크스페이스(월 지출 한도 $200)에서 인증한다. Max 구독의 월 API 크레딧에서 비용이 빠진다. 로컬은 `CLAUDE_API_KEY` |
 | 이미지 | Artifact Registry `abc-library` 저장소(웹은 `asia-southeast1`, 배치는 `asia-northeast3`). 최근 5개만 남긴다 |
-| 실행 일정 | Cloud Scheduler `abc-batch-daily`가 매일 03:00(KST)에 Job을 실행하고, `abc-batch-weekly`가 매주 월요일 07:00(KST)에 같은 Job을 인자 `weekly`로 실행한다(대화방 주간 요약). Job이 실패하면 Cloud Monitoring이 메일을 보낸다 |
+| 실행 일정 | Cloud Scheduler `abc-batch-daily`가 매일 06:30(KST)에 Job을 실행하고, `abc-batch-weekly`가 매주 월요일 06:00(KST)에 같은 Job을 인자 `weekly`로 실행한다(대화방 주간 요약). Job이 실패하면 Cloud Monitoring이 메일을 보낸다 |
 | 밴드 다시 로그인 | Cloud Run 서비스 `abc-band-login`(`cmd/bandlogin`), `asia-northeast3`(서울). 텔레그램 봇에 `/renew`를 보내면 폰에서 로그인할 1회용 링크를 답한다. `/scrap`과 `/weekly`로 배치 Job을 실행한다 |
 | 대화방 메시지 | 운영자의 Google 스프레드시트. kakao-to-google-sheet 앱이 쌓고, 시트에 붙은 Apps Script 웹 앱으로 읽는다 |
 
@@ -224,7 +224,7 @@ go run ./cmd/batch weekly -band-no <시험용 밴드 번호>   # 시험용 밴�
 | `GOOGLE_CLOUD_PROJECT`, `BAND_STATE_SECRET` | bandlogin이 세션을 올릴 Secret Manager 프로젝트와 비밀 이름(기본 `band-state`) |
 | `BATCH_JOB`, `BATCH_REGION` | bandlogin이 텔레그램 `/scrap`과 `/weekly`로 실행할 Cloud Run Job과 리전. 없으면 실행하지 않는다 |
 | `TELEGRAM_REPORT` | `1`이면 배치가 끝날 때 결과를 텔레그램으로 알린다. bandlogin이 `/scrap`과 `/weekly`로 실행할 때만 넣는다 |
-| `SITE_URL` | 사이트 공개 주소(기본 `http://localhost:{PORT}`). 로그인 리디렉션 URI와 POST 요청의 출처 확인에 쓴다. 주간 요약은 책 상세 화면 링크에 쓴다(기본 `https://abc-lib.web.app`) |
+| `SITE_URL` | 사이트 공개 주소(기본 `http://localhost:{PORT}`). 로그인 리디렉션 URI와 POST 요청의 출처 확인에 쓴다. |
 
 ## 배포
 
@@ -236,7 +236,7 @@ Google Cloud 프로젝트 `abc-library-512606`(이름 abc-library)에 배포한�
 | 일일 배치 | Cloud Run Job `abc-batch`, 서비스 계정 `abc-batch`, 2 vCPU, 2GiB, 제한 시간 1시간, 재시도 없음 |
 | 밴드 다시 로그인 | Cloud Run 서비스 `abc-band-login`, 서비스 계정 `abc-band-login`, 최소 인스턴스 0, 최대 1, 동시성 10, 요청 제한 시간 15분, CPU 늘 사용, 1 vCPU, 2GiB, 공개 접근. `scripts/gcp-env.sh`의 `TELEGRAM_CHAT_ID`가 비어 있으면 배포하지 않는다 |
 | 비밀 값 | `db-pwd`(웹, 배치), `band-state`(배치, `/secrets/band/band-state.json`에 파일로 올림), `claude-api-key`(배치), `kakao-sheet-url`, `kakao-sheet-token`(배치), `google-client-secret`, `session-secret`, `user-id-secret`(웹), `telegram-bot-token`(bandlogin, 배치), `telegram-webhook-secret`(bandlogin). bandlogin은 `band-state`의 값을 읽지 못하고 새 버전 올리기와 버전 끄기만 한다 |
-| 실행 일정 | `abc-batch-daily`(매일 03:00, `run`), `abc-batch-weekly`(월요일 07:00, 같은 Job을 overrides로 `weekly` 실행) |
+| 실행 일정 | `abc-batch-daily`(매일 06:30, `run`), `abc-batch-weekly`(월요일 06:00, 같은 Job을 overrides로 `weekly` 실행) |
 | 실행 계정 | `abc-scheduler`(Job 실행. 주간 요약의 인자 바꾸기에 `roles/run.jobsExecutorWithOverrides`가 필요하다), `abc-band-login`(텔레그램 `/scrap`과 `/weekly`. `abc-batch` Job에만 `roles/run.jobsExecutorWithOverrides`와 실행 기록을 읽는 `roles/run.viewer`), `abc-deployer`(GitHub Actions 배포) |
 
 처음 한 번은 `.envrc`를 읽은 셸에서 다음 순서로 실행한다. 모두 다시 실행해도 된다.
@@ -268,7 +268,7 @@ make release ARGS=<커밋>      # origin/main에 있는 그 커밋까지만 배�
 GitHub Actions가 GCP 토큰을 받는 Workload Identity Federation 공급자에는 이 저장소의 `release` 브랜치 조건이 걸려 있다. 배포 브랜치를 바꾸면 `scripts/gcp-setup.sh`의 조건도 고치고 `make gcp-setup`을 다시 실행한다. 저장소를 옮기거나 이름을 바꾸면 GitHub이 토큰에 새 이름을 넣으므로 배포가 `rejected by the attribute condition`으로 실패한다. `scripts/gcp-env.sh`의 `GITHUB_REPO`를 고치고 공급자 조건과 배포 서비스 계정의 `workloadIdentityUser` 바인딩을 새 이름으로 바꾼다.
 
 - 밴드 세션은 로그인 후 48시간에 끝나고, 쓰는 동안에도 다시 발급되지 않는다(2026-11-10 `batch probe`로 확인). 배치가 끝날 때 만료가 24시간 안으로 다가왔거나 만료로 실패했으면 텔레그램으로 알린다. 텔레그램에서 `/renew`를 보내고 답으로 온 링크를 폰에서 열어 로그인하면 bandlogin이 `band-state`에 새 버전을 올리고 이전 버전을 끈다. 이 컴퓨터에서는 전처럼 `make band-renew`(`make band-login` 뒤에 `make band-secret`)를 실행해도 된다. Job은 비밀의 최신 버전을 읽으므로 다시 배포하지 않아도 된다.
-- 텔레그램에서 배치를 실행한다. `/scrap`은 일일 배치(`batch run`), `/weekly`는 대화방 주간 요약(`batch weekly`)이다. bandlogin이 Cloud Run Admin API로 `abc-batch` Job을 인자를 바꿔 실행하고 실행 이름을 답한다. 실행 중인 배치가 있으면 어느 명령도 실행하지 않는다. 밴드 수집은 하루 한 번이므로 `/scrap`은 오늘(KST) 성공한 일일 배치가 있으면 실행하지 않는다. 실패한 실행은 세지 않아서, 세션 만료로 새벽 배치가 실패한 날은 `/renew`로 다시 로그인한 뒤 `/scrap`을 보내면 된다. `/weekly`는 배치가 같은 기간의 글을 찾아 두 번 올리지 않으므로 더 막지 않는다. 이렇게 실행한 배치는 끝날 때 처리 건수나 요약을 올렸는지를 텔레그램으로 알린다(`TELEGRAM_REPORT=1`). 실패하면 오류 내용 없이 실패만 알리고, 원인은 Job 로그에서 본다.
+- 텔레그램에서 배치를 실행한다. `/scrap`은 일일 배치(`batch run`), `/weekly`는 대화방 주간 요약(`batch weekly`)이다. bandlogin이 Cloud Run Admin API로 `abc-batch` Job을 인자를 바꿔 실행하고 실행 이름을 답한다. 실행 중인 배치가 있으면 어느 명령도 실행하지 않는다. 밴드 수집은 하루 한 번이므로 `/scrap`은 오늘(KST) 성공한 일일 배치가 있으면 실행하지 않는다. 실패한 실행은 세지 않아서, 세션 만료로 아침 배치가 실패한 날은 `/renew`로 다시 로그인한 뒤 `/scrap`을 보내면 된다. `/weekly`는 배치가 같은 기간의 글을 찾아 두 번 올리지 않으므로 더 막지 않는다. 이렇게 실행한 배치는 끝날 때 처리 건수나 요약을 올렸는지를 텔레그램으로 알린다(`TELEGRAM_REPORT=1`). 실패하면 오류 내용 없이 실패만 알리고, 원인은 Job 로그에서 본다.
 - `batch probe`는 밴드가 토큰을 만료 전에 다시 발급하는지 보는 시험 명령이다. 세션의 복사본으로 만료 18시간 전부터 만료 5분 뒤까지 밴드 홈을 몇 번 열고 `band_session`과 `rt`의 만료 시각만 로그에 남긴다. 운영 비밀에는 쓰지 않는다. 그 세션을 쓰는 마지막 정기 실행 뒤에 시작한다.
 - Claude API 키를 바꾸려면 `gcloud secrets versions add claude-api-key --data-file=-`로 새 버전을 올린다.
 - 웹 서버는 `robots.txt`와 `X-Robots-Tag: noindex`로 검색엔진 수집을 막는다.

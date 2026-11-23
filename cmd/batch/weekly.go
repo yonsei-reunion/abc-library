@@ -121,14 +121,6 @@ func weeklySummary(ctx context.Context, log *slog.Logger, room, start, end strin
 	if err != nil {
 		return weekly.Summary{}, err
 	}
-	// 책 상세 화면 링크는 덤이다. DB에 연결하지 못하면 링크 없이 요약한다.
-	var books weekly.BookFinder
-	if st, err := connect(); err == nil {
-		defer func() { _ = st.Close() }()
-		books = st
-	} else {
-		log.Warn("DB에 연결하지 못해서 사이트 링크 없이 요약한다", "오류", err)
-	}
-	s := weekly.New(&client.Beta.Messages, kyobo.NewClient(), weekly.NewPageTitles(), books, config.Get("SITE_URL", "https://abc-lib.web.app"))
+	s := weekly.New(&client.Beta.Messages, kyobo.NewClient(), weekly.NewPageTitles())
 	return s.Summarize(ctx, in)
 }

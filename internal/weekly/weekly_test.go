@@ -58,13 +58,6 @@ type fakeTitles map[string]string
 
 func (f fakeTitles) Title(_ context.Context, u string) string { return f[u] }
 
-type fakeBooks struct{ asked []book.Book }
-
-func (f *fakeBooks) FindBook(_ context.Context, b book.Book) (int64, bool, error) {
-	f.asked = append(f.asked, b)
-	return 7, b.ISBN13 == storyEdition.ISBN13, nil
-}
-
 func message(stop string, content ...string) string {
 	return `{"id":"msg","type":"message","role":"assistant","model":"claude-opus-5-5","stop_reason":"` + stop +
 		`","content":[` + strings.Join(content, ",") + `],"usage":{"input_tokens":1,"output_tokens":1}}`
@@ -118,9 +111,8 @@ func TestSummarize(t *testing.T) {
 		})),
 	}}
 	search := &fakeSearch{}
-	books := &fakeBooks{}
 	titles := fakeTitles{"https://blog.example.com/review": "내 서평", "https://news.example.com/a": "기사 제목"}
-	sum, err := New(api, search, titles, books, "https://abc-lib.web.app/").Summarize(context.Background(), week())
+	sum, err := New(api, search, titles).Summarize(context.Background(), week())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +142,7 @@ func TestSummarize(t *testing.T) {
 	for _, want := range []string{
 		"ABC 대화방 주간 요약\n기간: 2026-10-19(월) ~ 2026-10-25(일)\n기준: 수집된 ABC(아카라카북클럽) 메시지 4건\n",
 		"■ 《당신 인생의 이야기》 - 테드 창\n- SF 단편집으로 추천했다.\n- 관련 링크: https://blog.example.com/review (내 서평)\n" +
-			"- 구매 링크: https://product.kyobobook.co.kr/detail/S000001981838\n- ABC 도서관: https://abc-lib.web.app/books/7\n",
+			"- 구매 링크: https://product.kyobobook.co.kr/detail/S000001981838\n\n",
 		"■ 《숨》 - 테드 창\n- 사진으로 공유했다.\n- 구매 링크: https://product.kyobobook.co.kr/detail/S000000555555\n\n",
 		"■ 《지어낸 책》 - 저자 미확인\n- 구매 링크(교보문고 검색): https://search.kyobobook.co.kr/search?keyword=",
 		"[공유된 URL 모음]\n\n■ 모임 장소 기사\n- 맥락: 모임 장소를 안내했다.\n- URL: https://news.example.com/a\n",
@@ -160,14 +152,11 @@ func TestSummarize(t *testing.T) {
 			t.Errorf("요약에 %q가 없다:\n%s", want, text)
 		}
 	}
-	// 밴드는 #으로 시작하는 말을 해시태그로 바꾼다.
-	for _, unwanted := range []string{"중복", "yes24", "열둘", "무시", "#"} {
+	// 밴드는 #으로 시작하는 말을 해시태그로 바꾼다. 책에 사이트의 책 상세 화면 링크는 붙이지 않는다.
+	for _, unwanted := range []string{"중복", "yes24", "열둘", "무시", "#", "abc-lib.web.app", "ABC 도서관"} {
 		if strings.Contains(text, unwanted) {
 			t.Errorf("요약에 %q가 있다:\n%s", unwanted, text)
 		}
-	}
-	if len(books.asked) != 3 {
-		t.Errorf("사이트 책 조회 = %+v", books.asked)
 	}
 }
 
@@ -192,7 +181,7 @@ func TestSummarizeKeepsLinkedEditionApart(t *testing.T) {
 			"links": []m{}, "keywords": []string{},
 		})),
 	}}
-	sum, err := New(api, &breathSearch{}, nil, nil, "").Summarize(context.Background(), week())
+	sum, err := New(api, &breathSearch{}, nil).Summarize(context.Background(), week())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +193,7 @@ func TestSummarizeKeepsLinkedEditionApart(t *testing.T) {
 
 func TestSummarizeKeepsUnassignedLinks(t *testing.T) {
 	api := &fakeAPI{responses: []string{message("end_turn", textBlock(m{"books": []m{}, "links": []m{}, "keywords": []string{}}))}}
-	sum, err := New(api, &fakeSearch{}, nil, nil, "").Summarize(context.Background(), week())
+	sum, err := New(api, &fakeSearch{}, nil).Summarize(context.Background(), week())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +211,7 @@ func TestSummarizeKeepsUnassignedLinks(t *testing.T) {
 
 func TestSummarizeWithoutMessages(t *testing.T) {
 	api := &fakeAPI{}
-	sum, err := New(api, &fakeSearch{}, nil, nil, "").Summarize(context.Background(), Input{Room: "ABC", Start: "2026-10-19", End: "2026-10-25"})
+	sum, err := New(api, &fakeSearch{}, nil).Summarize(context.Background(), Input{Room: "ABC", Start: "2026-10-19", End: "2026-10-25"})
 	if err != nil || len(api.calls) != 0 {
 		t.Fatalf("err=%v calls=%d", err, len(api.calls))
 	}
@@ -242,7 +231,7 @@ func TestSummarizeFailures(t *testing.T) {
 		{"알 수 없는 stop_reason", []string{message("max_tokens")}, "max_tokens"},
 		{"API 오류", nil, "응답이 더 없다"},
 	} {
-		_, err := New(&fakeAPI{responses: tc.responses}, &fakeSearch{}, nil, nil, "").Summarize(context.Background(), week())
+		_, err := New(&fakeAPI{responses: tc.responses}, &fakeSearch{}, nil).Summarize(context.Background(), week())
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err = %v", tc.name, err)
 		}
@@ -252,7 +241,7 @@ func TestSummarizeFailures(t *testing.T) {
 	for range maxTurns {
 		loop = append(loop, message("tool_use", toolUse))
 	}
-	if _, err := New(&fakeAPI{responses: loop}, &fakeSearch{}, nil, nil, "").Summarize(context.Background(), week()); err == nil {
+	if _, err := New(&fakeAPI{responses: loop}, &fakeSearch{}, nil).Summarize(context.Background(), week()); err == nil {
 		t.Error("도구 호출이 끝나지 않는데 오류가 없다")
 	}
 }

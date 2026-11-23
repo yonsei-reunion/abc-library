@@ -46,9 +46,6 @@ func (s Summary) Text() string {
 		} else {
 			fmt.Fprintf(&b, "- 구매 링크: %s\n", bk.Purchase)
 		}
-		if bk.Page != "" {
-			fmt.Fprintf(&b, "- ABC 도서관: %s\n", bk.Page)
-		}
 	}
 
 	b.WriteString("\n[공유된 URL 모음]\n")
