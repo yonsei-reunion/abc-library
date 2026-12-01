@@ -51,6 +51,7 @@ func (f *fakeScreen) Press(k string) error {
 	}
 	return f.record("key " + k)
 }
+func (f *fakeScreen) Back() error { return f.record("back") }
 func (f *fakeScreen) LoggedIn() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -266,10 +267,16 @@ func TestRenewLoginSaves(t *testing.T) {
 	in := func(body string) int {
 		return f.do("POST", "/login/input", body, map[string]string{"Cookie": deviceCookie + "=" + dev}).Code
 	}
-	for _, b := range []string{`{"type":"tap","x":0.5,"y":0.2}`, `{"type":"text","text":"01012345678"}`, `{"type":"key","key":"Enter"}`} {
+	for _, b := range []string{`{"type":"tap","x":0.5,"y":0.2}`, `{"type":"text","text":"01012345678"}`, `{"type":"key","key":"Enter"}`, `{"type":"back"}`} {
 		if code := in(b); code != 204 {
 			t.Errorf("%s: %d", b, code)
 		}
+	}
+	f.screen.mu.Lock()
+	got := strings.Join(f.screen.inputs, ",")
+	f.screen.mu.Unlock()
+	if want := "tap 0.5 0.2,text 01012345678,key Enter,back"; got != want {
+		t.Errorf("전달한 입력 %q, 원한 것 %q", got, want)
 	}
 	for _, b := range []string{`{"type":"tap","x":1.5,"y":0.2}`, `{"type":"key","key":"Delete"}`, `{"type":"x"}`, `{`,
 		`{"type":"text","text":"` + strings.Repeat("1", 257) + `"}`} {

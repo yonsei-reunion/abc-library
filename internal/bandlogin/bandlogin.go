@@ -32,6 +32,7 @@ type Screen interface {
 	Tap(x, y float64) error
 	Type(text string) error
 	Press(key string) error
+	Back() error
 	LoggedIn() bool
 	State() ([]byte, error)
 	Close() error
@@ -363,7 +364,7 @@ func (s *Server) frames(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// input은 화면 누르기, 글자, 특수 키를 브라우저에 전달한다. 입력 내용은 기록하지 않는다.
+// input은 화면 누르기, 글자, 특수 키, 뒤로 가기를 브라우저에 전달한다. 입력 내용은 기록하지 않는다.
 func (s *Server) input(w http.ResponseWriter, r *http.Request) {
 	c := s.session(w, r)
 	if c == nil {
@@ -392,6 +393,8 @@ func (s *Server) input(w http.ResponseWriter, r *http.Request) {
 		err = c.screen.Type(in.Text)
 	case "key":
 		err = c.screen.Press(in.Key)
+	case "back":
+		err = c.screen.Back()
 	default:
 		http.Error(w, "모르는 입력입니다", http.StatusBadRequest)
 		return

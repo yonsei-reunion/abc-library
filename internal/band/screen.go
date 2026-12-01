@@ -122,6 +122,12 @@ func (s *LoginScreen) Press(key string) error {
 	return s.page.Keyboard().Press(key)
 }
 
+// Back은 브라우저의 이전 화면으로 간다. 이전 화면이 없으면 아무것도 하지 않는다.
+func (s *LoginScreen) Back() error {
+	_, err := s.page.GoBack(playwright.PageGoBackOptions{WaitUntil: playwright.WaitUntilStateDomcontentloaded})
+	return err
+}
+
 // LoggedIn은 로그인을 마쳤는지 알려 준다.
 func (s *LoginScreen) LoggedIn() bool {
 	return loggedIn(s.bctx, s.page)

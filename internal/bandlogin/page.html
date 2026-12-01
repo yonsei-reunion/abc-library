@@ -17,6 +17,7 @@
 <div id="status">로그인 화면을 여는 중입니다…</div>
 <img id="screen" alt="밴드 로그인 화면">
 <div id="keys">
+  <button data-key="back">뒤로</button>
   <button data-key="kbd">키보드</button>
   <button data-key="Backspace">지우기</button>
   <button data-key="Tab">Tab</button>
@@ -54,6 +55,8 @@
   document.getElementById('keys').addEventListener('click', (e) => {
     const k = e.target.dataset && e.target.dataset.key;
     if (!k) return;
+    // 뒤로는 브라우저의 이전 화면으로 간다. 입력창이 바뀌므로 키보드는 띄우지 않는다.
+    if (k === 'back') { send({type: 'back'}); return; }
     if (k !== 'kbd') send({type: 'key', key: k});
     keyboard();
   });
@@ -62,7 +65,7 @@
     const es = new EventSource('/login/frames');
     es.onmessage = (e) => {
       screen.src = 'data:image/jpeg;base64,' + e.data;
-      status.textContent = '화면을 눌러 로그인하세요. 글자는 키보드로, 지우기와 Enter는 아래 단추로도 됩니다.';
+      status.textContent = '화면을 눌러 로그인하세요. 글자는 키보드로, 지우기와 Enter는 아래 단추로도 됩니다. 뒤로는 이전 화면으로 갑니다.';
     };
     es.addEventListener('done', (e) => { status.textContent = e.data; es.close(); });
     es.onerror = () => { status.textContent = '연결이 끊겼습니다. 다시 연결하는 중입니다…'; };

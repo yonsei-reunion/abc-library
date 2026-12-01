@@ -66,7 +66,7 @@ abc-band-login ─ 새 버전 ─> Secret Manager band-state (배치 Job이 late
 | 경로 | 하는 일 |
 | --- | --- |
 | `POST /telegram` | 텔레그램 웹훅. `X-Telegram-Bot-Api-Secret-Token`과 허용한 chat id(`TELEGRAM_CHAT_ID`)를 확인하고 `/renew`면 로그인 세션을 만들어 링크를 답한다 |
-| `GET /login` | 폰에서 여는 화면. img와 숨은 입력창, 지우기·Tab·Enter 단추를 그린다. 링크는 `/login#{token}`이다 |
+| `GET /login` | 폰에서 여는 화면. img와 숨은 입력창, 뒤로·지우기·Tab·Enter 단추를 그린다. 링크는 `/login#{token}`이다 |
 | `POST /login/claim` | 화면의 스크립트가 `#` 뒤의 토큰을 보내면 이 기기를 쿠키(`bl_device`)로 묶는다 |
 | `GET /login/frames` | 브라우저 화면을 JPEG 프레임으로 보내는 SSE. 끝나면 `done` 이벤트로 결과를 보낸다 |
 | `POST /login/input` | 누른 자리(화면 비율), 문자 입력, 키(Backspace, Enter, Tab)를 브라우저에 전달 |
@@ -80,7 +80,7 @@ abc-band-login ─ 새 버전 ─> Secret Manager band-state (배치 Job이 late
 
 - 폰 크기(390x844, 한국어와 `Asia/Seoul`)의 컨텍스트를 새로 만들고 로그인 수단을 고르는 화면(`auth.band.us/login_page`)을 연다. 사용자 에이전트는 `HeadlessChrome`을 뺀 데스크톱 Chrome 문자열이다. 모바일 에이전트로 바꾸면 배치(데스크톱)와 다른 기기로 보일 수 있어서 그대로 둔다.
 - 프레임은 CDP `Page.startScreencast`(playwright-go의 `NewCDPSession`)로 받는다. 쓸 수 없으면 `page.Screenshot`을 0.5초 간격으로 찍는 방식으로 바꾼다.
-- 입력은 `page.Mouse().Click`(좌표를 뷰포트 비율로 환산), 문자는 `page.Keyboard().InsertText`, 특수 키는 `Keyboard().Press`로 보낸다. 폰의 화상 키보드는 숨은 `<input>`에 포커스를 줘서 띄운다. 화상 키보드의 지우기가 이벤트를 주지 않는 경우를 대비해 화면 아래에 지우기, Tab, Enter 단추를 둔다.
+- 입력은 `page.Mouse().Click`(좌표를 뷰포트 비율로 환산), 문자는 `page.Keyboard().InsertText`, 특수 키는 `Keyboard().Press`로 보낸다. 폰의 화상 키보드는 숨은 `<input>`에 포커스를 줘서 띄운다. 화상 키보드의 지우기가 이벤트를 주지 않는 경우를 대비해 화면 아래에 지우기, Tab, Enter 단추를 둔다. 뒤로 단추는 `page.GoBack`으로 브라우저의 이전 화면으로 간다.
 - 로그인 감지는 지금의 `band.loggedIn`을 그대로 쓴다. 감지되면 `StorageState`를 메모리나 임시 파일(`0600`)로 받아서 올리고 파일을 지운다.
 
 ### 로그인 세션 관리
