@@ -248,6 +248,74 @@ func TestLineDiff(t *testing.T) {
 	}
 }
 
+// TestEditorLineScript는 편집기 글의 줄 번호로 문단을 찾아 구조만 읽는지 본다.
+func TestEditorLineScript(t *testing.T) {
+	page := openPage(t, "testdata/editor.html")
+	line := func(n int) string {
+		v, err := page.Evaluate(editorLineScript, map[string]any{"editor": writeEditor, "line": n})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw(v)
+	}
+	for n, want := range map[int]string{
+		0: "문단 1/4 앞 없음, p[#text(8)], 뒤 p",
+		1: "문단 2/4 앞 p, p[#text(6,뒤공백) span.gOuterLink[#text(21)] span.gOuterLink], 뒤 div.cke_widget_wrapper",
+		// <br>로 나뉜 문단은 두 줄이므로 3번째와 4번째 줄(0부터 2, 3)이 같은 문단이다.
+		2: "문단 3/4 앞 div.cke_widget_wrapper, p[#text(9) br #text(10)], 뒤 p",
+		3: "문단 3/4 앞 div.cke_widget_wrapper, p[#text(9) br #text(10)], 뒤 p",
+		4: "문단 4/4 앞 p, p[#text(8,뒤공백,nbsp1) b[#text(2)] #text(2,앞공백)], 뒤 없음",
+		5: "",
+	} {
+		got := line(n)
+		if got != want {
+			t.Errorf("%d번째 줄 구조 = %q, want %q", n, got, want)
+		}
+		for _, leak := range []string{"가상", "example", "여백", "굵게", "둘째"} {
+			if strings.Contains(got, leak) {
+				t.Errorf("%d번째 줄 구조에 글 내용 %q가 들어갔다: %q", n, leak, got)
+			}
+		}
+	}
+}
+
+// TestConfirmEditor는 편집기 글이 다르면 다시 읽고, 끝내 다르면 문단 구조를 오류에 남기는지 본다.
+func TestConfirmEditor(t *testing.T) {
+	old := editorRecheckDelay
+	editorRecheckDelay = 200 * time.Millisecond
+	t.Cleanup(func() { editorRecheckDelay = old })
+	want := "가상 요약 제목\n- 링크: https://example.com/a\n둘째 문단 첫 줄\n둘째 문단 둘째 줄\n- 여백  둘 굵게 끝"
+
+	c := &Crawler{browserSession: &browserSession{page: openPage(t, "testdata/editor.html")}}
+	got, err := c.readEditor()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.confirmEditor(got, want); err != nil {
+		t.Errorf("같은 글은 바로 통과해야 한다: %v", err)
+	}
+
+	// 처음에는 공백이 빠졌다가 잠시 뒤 편집기가 제자리로 돌려놓는 경우
+	if err := c.confirmEditor(strings.Replace(want, "제목", "제 목", 1), want); err != nil {
+		t.Errorf("다시 읽어서 같으면 통과해야 한다: %v", err)
+	}
+
+	// 편집기가 끝까지 다른 경우
+	diff := strings.Replace(want, "굵게 끝", "굵게  끝", 1)
+	err = c.confirmEditor(got, diff)
+	if err == nil {
+		t.Fatal("끝내 다르면 실패해야 한다")
+	}
+	for _, s := range []string{"5번째 줄부터 다름", "3번 다시 읽은 뒤", "문단 4/4", "b[#text(2)]"} {
+		if !strings.Contains(err.Error(), s) {
+			t.Errorf("오류에 %q가 없다: %v", s, err)
+		}
+	}
+	if strings.Contains(err.Error(), "굵게") || strings.Contains(err.Error(), "가상") {
+		t.Errorf("오류에 글 내용이 들어가면 안 된다: %v", err)
+	}
+}
+
 var writeStateArgs = map[string]any{"layer": writeLayer, "editor": writeEditor, "submit": writeSubmit}
 
 // TestWriteStateScript는 게시가 막힌 글쓰기 창을 흉내 낸 HTML에서 화면 상태를 읽는다.

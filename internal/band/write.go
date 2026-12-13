@@ -40,7 +40,49 @@ const (
 	writeCloseTimeout = 90 * time.Second
 	// maxWriteStates는 게시가 막혔을 때 오류에 남기는 화면 상태의 수다.
 	maxWriteStates = 10
+
+	// editorRechecks는 편집기에서 읽은 글이 요약과 다를 때 다시 읽는 횟수다.
+	editorRechecks = 3
 )
+
+// editorRecheckDelay는 편집기에서 읽은 글이 요약과 다를 때 다시 읽는 간격이다. 테스트에서 줄인다.
+// 2026-12-14 Cloud Run에서만 한 줄의 공백이 사라졌고 로컬에서는 재현되지 않아서, 편집기가 아직 고치는 중인 상태를 읽었는지 가린다.
+var editorRecheckDelay = 5 * time.Second
+
+// editorTextScript는 편집기의 문단만 줄 단위로 읽는다. 미리보기 카드는 문단 사이의 div로 붙으므로 읽지 않는다.
+// 빈 편집기의 안내 문구 문단은 글이 아니므로 뺀다.
+const editorTextScript = `e => [...e.querySelectorAll(':scope > p')].filter(p => !p.querySelector('._placeholder'))
+  .map(p => p.innerText.replace(/\n$/, '')).join('\n')`
+
+// editorLineScript는 편집기 글의 line번째 줄(0부터)이 든 문단의 구조를 읽는다. 편집기가 줄을 바꾼 이유를 알려고 쓴다.
+// 글 내용을 남기지 않도록 태그와 클래스 이름, 글자 노드의 길이와 앞뒤 공백, 줄바꿈 없는 공백(nbsp) 수만 쓴다.
+const editorLineScript = `({editor, line}) => {
+  const ed = document.querySelector(editor);
+  if (!ed) return '';
+  const ps = [...ed.querySelectorAll(':scope > p')].filter(p => !p.querySelector('._placeholder'));
+  let n = 0, idx = -1;
+  for (let i = 0; i < ps.length; i++) {
+    const k = ps[i].innerText.replace(/\n$/, '').split('\n').length;
+    if (line < n + k) { idx = i; break; }
+    n += k;
+  }
+  if (idx < 0) return '';
+  const name = e => e.tagName.toLowerCase() + [...e.classList].slice(0, 3).map(c => '.' + c).join('');
+  const desc = (node, depth) => {
+    if (node.nodeType === 3) {
+      const t = node.textContent, nbsp = (t.match(/\u00a0/g) || []).length;
+      return '#text(' + t.length + (/^\s/.test(t) ? ',앞공백' : '') + (/\s$/.test(t) ? ',뒤공백' : '') + (nbsp ? ',nbsp' + nbsp : '') + ')';
+    }
+    if (node.nodeType !== 1) return '';
+    const kids = [...node.childNodes].map(k => desc(k, depth + 1)).filter(Boolean);
+    if (!kids.length) return name(node);
+    if (depth >= 3) return name(node) + '[…]';
+    return name(node) + '[' + kids.slice(0, 12).join(' ') + (kids.length > 12 ? ' …' : '') + ']';
+  };
+  const sib = e => e ? name(e) : '없음';
+  return '문단 ' + (idx + 1) + '/' + ps.length + ' 앞 ' + sib(ps[idx].previousElementSibling) + ', ' + desc(ps[idx], 0) +
+    ', 뒤 ' + sib(ps[idx].nextElementSibling);
+}`
 
 // writeStateScript는 게시 버튼을 누른 뒤의 화면을 읽는다. 게시가 막힌 이유를 알려고 쓴다.
 // 글자는 편집기와 게시글 카드 밖의 안내와 쓰기 창을 덮은 층에서만 읽는다. 편집기는 글자 수만 센다.
@@ -149,14 +191,14 @@ func ContainsMarker(texts []string, marker string) bool {
 
 // Write는 content를 밴드에 새 글로 올린다. 글쓰기 창에 넣은 내용이 content와 같은지 확인한 뒤 게시한다.
 // 올린 뒤 게시글 목록에서 marker가 든 글을 찾아 올라갔는지 확인한다.
-// 오류 메시지에는 글 내용을 넣지 않는다.
+// 오류 메시지와 로그에는 글 내용을 넣지 않는다.
 func (c *Crawler) Write(content, marker string) error {
 	got, err := c.fillEditor(content)
 	if err != nil {
 		return err
 	}
-	if !SameLines(got, content) {
-		return fmt.Errorf("글쓰기 편집기에 넣은 내용이 요약과 달라서 올리지 않았습니다(%s)", lineDiff(got, content))
+	if err := c.confirmEditor(got, content); err != nil {
+		return err
 	}
 	c.takeDialogs()
 	if err := c.page.Locator(writeSubmit).First().Click(playwright.LocatorClickOptions{Timeout: ms(writeClickTimeout)}); err != nil {
@@ -306,14 +348,49 @@ func (c *Crawler) fillEditor(content string) (string, error) {
 		return "", fmt.Errorf("글쓰기 편집기에 글을 넣지 못했습니다: %w", err)
 	}
 	c.waitSnippets(strings.Count(content, "http://") + strings.Count(content, "https://"))
-	// 미리보기 카드는 문단 사이의 div로 붙으므로 문단만 읽는다. 빈 편집기의 안내 문구 문단은 글이 아니므로 뺀다.
-	typed, err := editor.Evaluate(`e => [...e.querySelectorAll(':scope > p')].filter(p => !p.querySelector('._placeholder'))
-	  .map(p => p.innerText.replace(/\n$/, '')).join('\n')`, nil)
+	return c.readEditor()
+}
+
+// readEditor는 편집기에 들어간 글을 줄 단위로 읽는다.
+func (c *Crawler) readEditor() (string, error) {
+	typed, err := c.page.Locator(writeEditor).First().Evaluate(editorTextScript, nil)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("글쓰기 편집기의 글을 읽지 못했습니다: %w", err)
 	}
 	got, _ := typed.(string)
 	return got, nil
+}
+
+// confirmEditor는 편집기에서 읽은 글(got)이 content와 같은지 확인한다. 다르면 editorRecheckDelay마다 editorRechecks번 다시 읽는다.
+// 끝내 다르면 처음과 마지막 차이와 그 줄이 든 문단의 구조를 오류에 담는다. 다시 읽어서 같아졌으면 처음 차이를 로그에 남기고 넘어간다.
+func (c *Crawler) confirmEditor(got, content string) error {
+	if SameLines(got, content) {
+		return nil
+	}
+	first := lineDiff(got, content) + ", " + c.editorLine(firstDiffLine(got, content))
+	for i := 1; i <= editorRechecks; i++ {
+		time.Sleep(editorRecheckDelay)
+		again, err := c.readEditor()
+		if err != nil {
+			return err
+		}
+		if SameLines(again, content) {
+			c.logger().Warn("편집기에서 읽은 글이 요약과 달랐지만 다시 읽으니 같아서 게시한다", "처음", first, "다시 읽은 횟수", i)
+			return nil
+		}
+		got = again
+	}
+	return fmt.Errorf("글쓰기 편집기에 넣은 내용이 요약과 달라서 올리지 않았습니다(처음 %s / %s 간격으로 %d번 다시 읽은 뒤 %s, %s)",
+		first, editorRecheckDelay, editorRechecks, lineDiff(got, content), c.editorLine(firstDiffLine(got, content)))
+}
+
+// editorLine은 편집기 글의 line번째 줄(0부터)이 든 문단의 구조다. 읽지 못하면 그렇다고 쓴다.
+func (c *Crawler) editorLine(line int) string {
+	s := evalString(c.page, editorLineScript, map[string]any{"editor": writeEditor, "line": line})
+	if s == "" {
+		return "문단 구조를 읽지 못함"
+	}
+	return s
 }
 
 // waitSnippets는 편집기가 링크 미리보기 카드를 붙이기를 기다린다. 카드는 주소마다 조금씩 늦게 붙으므로
@@ -347,15 +424,22 @@ func (c *Crawler) waitSnippets(urls int) int {
 // 글 내용은 넣지 않는다.
 func lineDiff(got, content string) string {
 	g, w := comparableLines(got), comparableLines(content)
-	n := 0
-	for n < len(g) && n < len(w) && g[n] == w[n] {
-		n++
-	}
+	n := firstDiffLine(got, content)
 	s := fmt.Sprintf("%d번째 줄부터 다름, 편집기 %d줄, 요약 %d줄", n+1, len(g), len(w))
 	if n < len(g) && n < len(w) {
 		s += ", " + runeDiff(g[n], w[n])
 	}
 	return s
+}
+
+// firstDiffLine은 got과 content가 처음 달라지는 줄 번호(0부터)다. 같으면 줄 수다.
+func firstDiffLine(got, content string) int {
+	g, w := comparableLines(got), comparableLines(content)
+	n := 0
+	for n < len(g) && n < len(w) && g[n] == w[n] {
+		n++
+	}
+	return n
 }
 
 // maxDiffRunes는 runeDiff가 한쪽에서 보여 주는 다른 글자의 수다.

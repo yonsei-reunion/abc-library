@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -152,6 +153,8 @@ type Crawler struct {
 	Board string
 	// Delay는 페이지를 열기 전에 쉬는 시간이다. 밴드에 부담을 주지 않기 위해 둔다.
 	Delay time.Duration
+	// Log는 실패는 아니지만 알아 둘 일을 남기는 로거다. 비어 있으면 slog.Default를 쓴다.
+	Log *slog.Logger
 
 	*browserSession
 
@@ -203,6 +206,14 @@ func shorten(s string, n int) string {
 		return s
 	}
 	return string(r[:n]) + "…"
+}
+
+// logger는 c.Log이고, 비어 있으면 slog.Default다.
+func (c *Crawler) logger() *slog.Logger {
+	if c.Log != nil {
+		return c.Log
+	}
+	return slog.Default()
 }
 
 // Close는 브라우저를 닫는다.
