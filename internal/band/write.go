@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/mxschmitt/playwright-go"
 )
@@ -342,14 +343,55 @@ func (c *Crawler) waitSnippets(urls int) int {
 	return last
 }
 
-// lineDiff는 처음 달라지는 줄 번호와 양쪽 줄 수를 알려 준다. 글 내용은 넣지 않는다.
+// lineDiff는 처음 달라지는 줄 번호와 양쪽 줄 수를 알려 주고, 그 줄이 양쪽에 있으면 줄 안에서 다른 부분을 runeDiff로 덧붙인다.
+// 글 내용은 넣지 않는다.
 func lineDiff(got, content string) string {
 	g, w := comparableLines(got), comparableLines(content)
 	n := 0
 	for n < len(g) && n < len(w) && g[n] == w[n] {
 		n++
 	}
-	return fmt.Sprintf("%d번째 줄부터 다름, 편집기 %d줄, 요약 %d줄", n+1, len(g), len(w))
+	s := fmt.Sprintf("%d번째 줄부터 다름, 편집기 %d줄, 요약 %d줄", n+1, len(g), len(w))
+	if n < len(g) && n < len(w) {
+		s += ", " + runeDiff(g[n], w[n])
+	}
+	return s
+}
+
+// maxDiffRunes는 runeDiff가 한쪽에서 보여 주는 다른 글자의 수다.
+const maxDiffRunes = 5
+
+// runeDiff는 두 줄의 길이와, 앞뒤의 같은 부분을 뺀 가운데에서 다른 글자를 알려 준다. 편집기가 어떤 글자를 바꾸거나 지웠는지 알려고 쓴다.
+// 글 내용을 남기지 않도록 문자와 숫자는 '글자'로만 쓰고, 기호, 공백, 보이지 않는 글자 같은 나머지만 코드값으로 쓴다.
+func runeDiff(got, want string) string {
+	g, w := []rune(got), []rune(want)
+	pre := 0
+	for pre < len(g) && pre < len(w) && g[pre] == w[pre] {
+		pre++
+	}
+	suf := 0
+	for suf < len(g)-pre && suf < len(w)-pre && g[len(g)-1-suf] == w[len(w)-1-suf] {
+		suf++
+	}
+	return fmt.Sprintf("줄 길이 편집기 %d자, 요약 %d자, %d번째 글자부터 편집기 [%s], 요약 [%s]",
+		len(g), len(w), pre+1, describeRunes(g[pre:len(g)-suf]), describeRunes(w[pre:len(w)-suf]))
+}
+
+// describeRunes는 runeDiff가 보여 줄 글자들을 쓴다. maxDiffRunes개가 넘으면 나머지는 개수만 쓴다.
+func describeRunes(rs []rune) string {
+	var parts []string
+	for i, r := range rs {
+		if i == maxDiffRunes {
+			parts = append(parts, fmt.Sprintf("외 %d자", len(rs)-i))
+			break
+		}
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			parts = append(parts, "글자")
+		} else {
+			parts = append(parts, fmt.Sprintf("U+%04X", r))
+		}
+	}
+	return strings.Join(parts, " ")
 }
 
 // SameLines는 편집기에서 읽은 글이 content와 같은지 줄 단위로 비교한다. 줄 끝 공백은 무시한다.
