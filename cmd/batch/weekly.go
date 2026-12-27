@@ -123,5 +123,6 @@ func weeklySummary(ctx context.Context, log *slog.Logger, room, start, end strin
 		return weekly.Summary{}, err
 	}
 	s := weekly.New(&client.Beta.Messages, kyobo.NewClient(), weekly.NewPageTitles())
+	s.Log = log
 	return s.Summarize(ctx, in)
 }

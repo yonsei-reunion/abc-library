@@ -12,6 +12,7 @@ import (
 
 	"github.com/yonsei-alumni/abc-library/internal/band"
 	"github.com/yonsei-alumni/abc-library/internal/book"
+	"github.com/yonsei-alumni/abc-library/internal/claude"
 	"github.com/yonsei-alumni/abc-library/internal/extract"
 	"github.com/yonsei-alumni/abc-library/internal/store"
 )
@@ -355,7 +356,7 @@ func TestRunRecordsRunsAndRetriesFailedPosts(t *testing.T) {
 func TestRunRetriesPostsWithBlankTitles(t *testing.T) {
 	src := &fakeSource{latest: 1, posts: map[int]band.Post{1: post(1, "요약 글")}}
 	st := &fakeStore{hashes: map[int]string{}, saved: map[int][]book.Finding{}}
-	ex := &fakeExtractor{errs: map[string]error{"요약 글": extract.ErrBlankTitle}}
+	ex := &fakeExtractor{errs: map[string]error{"요약 글": claude.ErrBlankTitle}}
 	if r, err := Run(context.Background(), src, ex, st, Options{}, quiet); err == nil || r.Failed != 1 {
 		t.Errorf("빈 책만 답한 글은 실패로 알려야 한다: %+v %v", r, err)
 	}

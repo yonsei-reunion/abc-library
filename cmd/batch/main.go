@@ -193,6 +193,7 @@ func run(ctx context.Context, log *slog.Logger, args []string) (pipeline.Report,
 		return pipeline.Report{}, errors.New("태그 목록이 비어 있습니다. 관리 화면에서 태그를 더하세요")
 	}
 	ex := extract.New(&client.Beta.Messages, kyobo.NewClient(), tags)
+	ex.Log = log
 	return pipeline.Run(ctx, crawler, ex, st, pipeline.Options{Limit: *limit, RecheckDays: *recheckDays, RedoFrom: *redoFrom, RedoPosts: redoList}, log)
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/option"
 
 	"github.com/yonsei-alumni/abc-library/internal/book"
+	"github.com/yonsei-alumni/abc-library/internal/claude"
 	"github.com/yonsei-alumni/abc-library/internal/kyobo"
 )
 
@@ -422,8 +424,8 @@ func TestExtractAsksAgainForBlankTitle(t *testing.T) {
 		{"다시 답하면서 검색해도 된다", []string{blank, message("tool_use", search), good}, 3, 1, nil},
 		{"다시 답한 것이 책 없음이면 받아들인다", []string{blank, none}, 2, 0, nil},
 		{"책이 없다는 답은 다시 묻지 않는다", []string{none}, 1, 0, nil},
-		{"두 번 모두 비었으면 오류다", []string{blank, blank, good}, 2, 0, ErrBlankTitle},
-		{"부르는 횟수의 상한에서 비었으면 오류다", append(tooMany, blank, good), maxTurns, 0, ErrBlankTitle},
+		{"두 번 모두 비었으면 오류다", []string{blank, blank, good}, 2, 0, claude.ErrBlankTitle},
+		{"부르는 횟수의 상한에서 비었으면 오류다", append(tooMany, blank, good), maxTurns, 0, claude.ErrBlankTitle},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -437,12 +439,18 @@ func TestExtractAsksAgainForBlankTitle(t *testing.T) {
 
 	// 다시 물을 때는 앞의 대화와 잘못된 답, 이유를 함께 보낸다.
 	api := &fakeAPI{responses: []string{message("tool_use", search), blank, good}}
-	if _, err := New(api, &fakeSearch{}, testTags).Extract(context.Background(), input); err != nil {
+	var log strings.Builder
+	ex := New(api, &fakeSearch{}, testTags)
+	ex.Log = slog.New(slog.NewTextHandler(&log, nil))
+	if _, err := ex.Extract(context.Background(), input); err != nil {
 		t.Fatal(err)
+	}
+	if n := strings.Count(log.String(), "level=WARN"); n != 1 || !strings.Contains(log.String(), "다시 요청한다") {
+		t.Errorf("다시 요청한 일을 경고로 한 번 남겨야 한다: %s", log.String())
 	}
 	msgs := api.calls[2].Messages
 	last, _ := json.Marshal(msgs[len(msgs)-1])
-	if len(msgs) != 5 || msgs[3].Role != anthropic.BetaMessageParamRoleAssistant || !strings.Contains(string(last), ErrBlankTitle.Error()) {
+	if len(msgs) != 5 || msgs[3].Role != anthropic.BetaMessageParamRoleAssistant || !strings.Contains(string(last), claude.ErrBlankTitle.Error()) {
 		t.Errorf("다시 묻는 메시지가 잘못되었다: %d개, %s", len(msgs), last)
 	}
 }

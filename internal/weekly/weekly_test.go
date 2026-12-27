@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/option"
 
 	"github.com/yonsei-alumni/abc-library/internal/book"
+	"github.com/yonsei-alumni/abc-library/internal/claude"
 	"github.com/yonsei-alumni/abc-library/internal/kakao"
 	"github.com/yonsei-alumni/abc-library/internal/kyobo"
 )
@@ -227,7 +230,7 @@ func TestSummarizeFailures(t *testing.T) {
 		want      string
 	}{
 		{"거절", []string{message("refusal")}, ErrRefused.Error()},
-		{"JSON 아님", []string{message("end_turn", `{"type":"text","text":"요약입니다"}`)}, "요약 결과를 읽지 못했습니다"},
+		{"JSON 아님", slices.Repeat([]string{message("end_turn", `{"type":"text","text":"요약입니다"}`)}, 2), "요약 결과를 읽지 못했습니다"},
 		{"알 수 없는 stop_reason", []string{message("max_tokens")}, "max_tokens"},
 		{"API 오류", nil, "응답이 더 없다"},
 	} {
@@ -243,6 +246,41 @@ func TestSummarizeFailures(t *testing.T) {
 	}
 	if _, err := New(&fakeAPI{responses: loop}, &fakeSearch{}, nil).Summarize(context.Background(), week()); err == nil {
 		t.Error("도구 호출이 끝나지 않는데 오류가 없다")
+	}
+}
+
+func TestSummarizeAsksAgainForBlankTitle(t *testing.T) {
+	answer := func(titles ...string) string {
+		books := []m{}
+		for _, title := range titles {
+			books = append(books, m{"title": title, "authors": []string{}, "isbn13": "", "kyobo_pid": "", "context": []string{}, "links": []int{}})
+		}
+		return message("end_turn", textBlock(m{"books": books, "links": []m{}, "keywords": []string{}}))
+	}
+	for _, tc := range []struct {
+		name      string
+		responses []string
+		calls     int
+		books     int
+		warnings  int
+		wantErr   error
+	}{
+		{"빈 책만 답하면 다시 답하게 한다", []string{message("tool_use", toolUse), answer(""), answer("숨", "당신 인생의 이야기")}, 3, 2, 1, nil},
+		{"빈 책이 섞여도 다시 답하게 한다", []string{answer("숨", " "), answer("숨")}, 2, 1, 1, nil},
+		{"책이 없다는 답은 다시 묻지 않는다", []string{answer()}, 1, 0, 0, nil},
+		{"두 번 모두 비었으면 오류다", []string{answer(""), answer(""), answer("숨")}, 2, 0, 1, claude.ErrBlankTitle},
+	} {
+		var log strings.Builder
+		api := &fakeAPI{responses: tc.responses}
+		s := New(api, &fakeSearch{}, nil)
+		s.Log = slog.New(slog.NewTextHandler(&log, nil))
+		sum, err := s.Summarize(context.Background(), week())
+		if !errors.Is(err, tc.wantErr) || len(sum.Books) != tc.books || len(api.calls) != tc.calls {
+			t.Errorf("%s: 책 %d권, 호출 %d번, 오류 %v", tc.name, len(sum.Books), len(api.calls), err)
+		}
+		if n := strings.Count(log.String(), "level=WARN"); n != tc.warnings {
+			t.Errorf("%s: 경고 %d번, 기대 %d번", tc.name, n, tc.warnings)
+		}
 	}
 }
 

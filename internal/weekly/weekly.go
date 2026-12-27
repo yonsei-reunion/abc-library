@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"slices"
 	"strings"
@@ -38,6 +39,8 @@ type Summarizer struct {
 	api    claude.MessageAPI
 	search claude.Searcher
 	titles TitleFetcher
+	// Log는 Claude에게 다시 답하게 한 일을 남기는 로거다. 비어 있으면 slog.Default를 쓴다.
+	Log *slog.Logger
 }
 
 // New는 Summarizer를 만든다. titles가 nil이면 링크 제목을 읽지 않는다.
@@ -116,11 +119,17 @@ func (s *Summarizer) Summarize(ctx context.Context, in Input) (Summary, error) {
 		urls[i] = l.URL
 	}
 	eds := claude.FindLinked(ctx, s.search, urls)
-	text, err := claude.Ask(ctx, s.api, eds, claude.Request{
+	var r result
+	_, err := claude.Ask(ctx, s.api, eds, claude.Request{
 		System:   systemPrompt,
 		Schema:   resultSchema(),
 		Content:  []anthropic.BetaContentBlockParamUnion{anthropic.NewBetaTextBlock(userText(in, links, eds))},
 		MaxTurns: maxTurns,
+		Check: func(text string) (err error) {
+			r, err = parseResult(text)
+			return err
+		},
+		Log: s.Log,
 	})
 	if errors.Is(err, claude.ErrRefused) {
 		return sum, ErrRefused
@@ -128,15 +137,23 @@ func (s *Summarizer) Summarize(ctx context.Context, in Input) (Summary, error) {
 	if err != nil {
 		return sum, err
 	}
-	var r result
-	if err := json.Unmarshal([]byte(text), &r); err != nil {
-		return sum, fmt.Errorf("요약 결과를 읽지 못했습니다: %w", err)
-	}
 	var used []bool
 	sum.Books, used = pickBooks(r.Books, links, eds)
 	sum.Links = sharedLinks(r.Links, links, used)
 	sum.Keywords = keywords(r.Keywords)
 	return sum, nil
+}
+
+// parseResult는 Claude의 답을 읽는다. 제목이 빈 책이 있으면 책이 빠진 요약을 올리지 않도록 claude.ErrBlankTitle을 돌려준다.
+func parseResult(text string) (result, error) {
+	var r result
+	if err := json.Unmarshal([]byte(text), &r); err != nil {
+		return result{}, fmt.Errorf("요약 결과를 읽지 못했습니다: %w", err)
+	}
+	if slices.ContainsFunc(r.Books, func(b resultBook) bool { return strings.TrimSpace(b.Title) == "" }) {
+		return result{}, claude.ErrBlankTitle
+	}
+	return r, nil
 }
 
 var weekdays = []string{"일", "월", "화", "수", "목", "금", "토"}

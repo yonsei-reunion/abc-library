@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/anthropics/anthropic-sdk-go"
@@ -27,6 +28,10 @@ const (
 
 // ErrRefused는 Claude가 요청 처리를 거절했다는 뜻이다(stop_reason이 refusal).
 var ErrRefused = errors.New("claude가 처리를 거절했습니다")
+
+// ErrBlankTitle은 답의 books에 제목이 빈 책이 있다는 뜻이다. 책이 많은 글에서 책을 모두 빼고 빈 책 하나만 답할 때가 있다.
+// 빈 책만 버리면 책이 없는 글과 구별되지 않으므로 Request.Check에서 이 오류를 돌려준다. 문구는 다시 답하게 할 때 Claude에게도 보낸다.
+var ErrBlankTitle = errors.New("books에 제목이 빈 책이 있습니다. 다룬 책은 제목을 채워 모두 넣고, 다룬 책이 없을 때만 books를 빈 배열로 둡니다")
 
 // MessageAPI는 Claude Messages API다. *anthropic.BetaMessageService가 구현한다.
 type MessageAPI interface {
@@ -51,6 +56,15 @@ type Request struct {
 	// Check는 스키마에는 맞지만 쓸 수 없는 답을 가려낸다. 오류를 돌려주면 그 문구를 Claude에게 알리고 한 번만 다시 답하게 한다.
 	// 문구는 로그에도 남으므로 글 내용을 넣지 않는다. nil이면 확인하지 않는다.
 	Check func(text string) error
+	// Log는 다시 답하게 한 일을 남기는 로거다. nil이면 slog.Default를 쓴다.
+	Log *slog.Logger
+}
+
+func (r Request) logger() *slog.Logger {
+	if r.Log != nil {
+		return r.Log
+	}
+	return slog.Default()
 }
 
 // Ask는 Claude가 답을 마칠 때까지 search_kyobo 호출을 처리하고, 답의 JSON 텍스트를 돌려준다.
@@ -89,6 +103,7 @@ func Ask(ctx context.Context, api MessageAPI, eds *Editions, req Request) (strin
 			}
 			// 같은 대화에서 이어 가면 이미 한 검색을 되풀이하지 않는다.
 			rejected = err
+			req.logger().Warn("Claude의 답이 잘못되어 다시 요청한다", "이유", err)
 			messages = append(messages, resp.ToParam(), anthropic.NewBetaUserMessage(anthropic.NewBetaTextBlock(
 				"이 답은 쓸 수 없습니다: "+err.Error()+". 앞의 글과 검색 결과로 빠짐없이 다시 답하세요.")))
 		default:
