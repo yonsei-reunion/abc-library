@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"slices"
 	"time"
 
@@ -220,6 +221,9 @@ func process(ctx context.Context, src Source, ex Extractor, st Store, opts Optio
 		} else if err != nil {
 			fail(no, "책을 추출하지 못했다", err)
 			continue
+		} else if n := markedTitles(post); n > 0 && len(findings) == 0 {
+			// 영화 제목일 수도 있어서 실패로 보지 않는다. 글이 비공개이므로 제목은 남기지 않는다.
+			log.Warn("《 》로 감싼 제목이 있는데 찾은 책이 없다", "글", no, "감싼 제목", n)
 		}
 		if err := st.SavePost(ctx, book.Post{No: no, PostedAt: post.PostedAt, ContentHash: hash, CommentCount: post.CommentCount}, findings); err != nil {
 			fail(no, "저장하지 못했다", err)
@@ -261,6 +265,17 @@ func commentedPosts(src Source, counts map[int]int, log *slog.Logger) ([]int, er
 		}
 	}
 	return nos, nil
+}
+
+var markedTitle = regexp.MustCompile(`《[^《》]+》`)
+
+// markedTitles는 본문과 댓글에서 《 》로 감싼 제목의 수다. 모임에서는 책 제목을 이렇게 쓴다.
+func markedTitles(p band.Post) int {
+	n := len(markedTitle.FindAllString(p.Text, -1))
+	for _, c := range p.Comments {
+		n += len(markedTitle.FindAllString(c.Text, -1))
+	}
+	return n
 }
 
 // ContentHash는 게시글 내용(본문, 링크, 사진, 댓글)이 바뀌었는지 알기 위한 해시다.

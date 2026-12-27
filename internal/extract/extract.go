@@ -30,6 +30,10 @@ const (
 // ErrRefused는 Claude가 게시글 처리를 거절했다는 뜻이다.
 var ErrRefused = errors.New("claude가 게시글 처리를 거절했습니다")
 
+// ErrBlankTitle은 Claude의 답에 제목이 빈 책이 있다는 뜻이다. 책이 많은 글에서 책을 모두 빼고 빈 책 하나만 답할 때가 있다.
+// 그런 답을 책 없는 글로 저장하면 다시 추출하지 않으므로 오류로 다룬다. 문구는 다시 답하게 할 때 Claude에게도 보낸다.
+var ErrBlankTitle = errors.New("books에 제목이 빈 책이 있습니다. 다룬 책은 제목을 채워 모두 넣고, 다룬 책이 없을 때만 books를 빈 배열로 둡니다")
+
 // Image는 게시글에 첨부된 사진이다.
 type Image struct {
 	MediaType string
@@ -90,11 +94,16 @@ type resultBook struct {
 // Extract는 게시글(본문과 댓글)에서 찾은 책과, 그 책에 대한 언급 요약을 돌려준다.
 func (e *Extractor) Extract(ctx context.Context, in Input) ([]book.Finding, error) {
 	eds := claude.FindLinked(ctx, e.search, linkURLs(in))
-	text, err := claude.Ask(ctx, e.api, eds, claude.Request{
+	var r result
+	_, err := claude.Ask(ctx, e.api, eds, claude.Request{
 		System:   systemPrompt(e.tags),
 		Schema:   resultSchema(e.tags),
 		Content:  userContent(in, eds),
 		MaxTurns: maxTurns,
+		Check: func(text string) (err error) {
+			r, err = parseResult(text)
+			return err
+		},
 	})
 	if errors.Is(err, claude.ErrRefused) {
 		return nil, ErrRefused
@@ -102,11 +111,19 @@ func (e *Extractor) Extract(ctx context.Context, in Input) ([]book.Finding, erro
 	if err != nil {
 		return nil, err
 	}
+	return e.findings(r, in, eds), nil
+}
+
+// parseResult는 Claude의 답을 읽는다. 제목이 빈 책이 있으면 ErrBlankTitle을 돌려준다.
+func parseResult(text string) (result, error) {
 	var r result
 	if err := json.Unmarshal([]byte(text), &r); err != nil {
-		return nil, fmt.Errorf("추출 결과를 읽지 못했습니다: %w", err)
+		return result{}, fmt.Errorf("추출 결과를 읽지 못했습니다: %w", err)
 	}
-	return e.findings(r, in, eds), nil
+	if slices.ContainsFunc(r.Books, func(b resultBook) bool { return strings.TrimSpace(b.Title) == "" }) {
+		return result{}, ErrBlankTitle
+	}
+	return r, nil
 }
 
 // linkURLs는 본문과 댓글의 링크 주소다.

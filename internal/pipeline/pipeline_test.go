@@ -62,12 +62,17 @@ func (f *fakeSource) Post(no int) (band.Post, error) {
 type fakeExtractor struct {
 	calls int
 	errs  map[string]error
+	// none은 책을 찾지 못하는 글의 본문이다.
+	none []string
 }
 
 func (f *fakeExtractor) Extract(_ context.Context, in extract.Input) ([]book.Finding, error) {
 	f.calls++
 	if err := f.errs[in.Text]; err != nil {
 		return nil, err
+	}
+	if slices.Contains(f.none, in.Text) {
+		return nil, nil
 	}
 	return []book.Finding{{Book: book.Book{Title: in.Text}, Mentions: []book.Mention{{Kind: book.InPost, Summary: "요약"}}}}, nil
 }
@@ -344,6 +349,51 @@ func TestRunRecordsRunsAndRetriesFailedPosts(t *testing.T) {
 	}
 	if second := st.runs[1]; second.Extracted != 1 || second.Error != "" {
 		t.Errorf("두 번째 실행 기록 = %+v", second)
+	}
+}
+
+func TestRunRetriesPostsWithBlankTitles(t *testing.T) {
+	src := &fakeSource{latest: 1, posts: map[int]band.Post{1: post(1, "요약 글")}}
+	st := &fakeStore{hashes: map[int]string{}, saved: map[int][]book.Finding{}}
+	ex := &fakeExtractor{errs: map[string]error{"요약 글": extract.ErrBlankTitle}}
+	if r, err := Run(context.Background(), src, ex, st, Options{}, quiet); err == nil || r.Failed != 1 {
+		t.Errorf("빈 책만 답한 글은 실패로 알려야 한다: %+v %v", r, err)
+	}
+	if _, ok := st.saved[1]; ok || st.pending[1] != store.PendingFailed {
+		t.Errorf("저장하지 않고 다시 시도할 글로 남겨야 한다: %+v %+v", st.saved, st.pending)
+	}
+}
+
+func TestRunWarnsWhenMarkedTitlesHaveNoBooks(t *testing.T) {
+	commented := post(2, "댓글에만 제목이 있는 글")
+	commented.Comments = []band.Comment{{Text: "《비밀 제목》 추천"}}
+	src := &fakeSource{latest: 5, posts: map[int]band.Post{
+		1: post(1, "《비밀 제목》과 《다른 제목》"), 2: commented, 3: post(3, "모임 공지 《》"), 4: post(4, "《찾은 책》"), 5: post(5, "《거절된 글》"),
+	}}
+	st := &fakeStore{hashes: map[int]string{}, saved: map[int][]book.Finding{}}
+	ex := &fakeExtractor{
+		none: []string{"《비밀 제목》과 《다른 제목》", "댓글에만 제목이 있는 글", "모임 공지 《》"},
+		errs: map[string]error{"《거절된 글》": extract.ErrRefused},
+	}
+	var out strings.Builder
+	if _, err := Run(context.Background(), src, ex, st, Options{}, slog.New(slog.NewTextHandler(&out, nil))); err != nil {
+		t.Fatal(err)
+	}
+	var warned []string
+	for _, line := range strings.Split(out.String(), "\n") {
+		if strings.Contains(line, "찾은 책이 없다") {
+			_, attrs, _ := strings.Cut(line, " 글=")
+			warned = append(warned, attrs)
+		}
+	}
+	if want := []string{`1 "감싼 제목"=2`, `2 "감싼 제목"=1`}; !slices.Equal(warned, want) {
+		t.Errorf("경고 = %q, want %q", warned, want)
+	}
+	if strings.Contains(out.String(), "비밀 제목") {
+		t.Error("로그에 글의 제목을 남기지 않아야 한다")
+	}
+	if len(st.saved) != 5 {
+		t.Errorf("경고한 글도 저장해야 한다: %+v", st.saved)
 	}
 }
 

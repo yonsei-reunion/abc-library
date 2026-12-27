@@ -402,6 +402,51 @@ func TestExtractRefusal(t *testing.T) {
 	}
 }
 
+func TestExtractAsksAgainForBlankTitle(t *testing.T) {
+	const search = `{"type":"tool_use","id":"tu_1","name":"search_kyobo","input":{"query":"당신 인생의 이야기"}}`
+	blank := message("end_turn", textBlock(m{"books": []m{found("", "", []string{}, "", nil)}}))
+	mixed := message("end_turn", textBlock(m{"books": []m{found("숨", "", []string{}, "요약", nil), found(" ", "", []string{}, "요약", nil)}}))
+	good := message("end_turn", textBlock(m{"books": []m{found("당신 인생의 이야기", "9791196914806", []string{}, "요약", nil)}}))
+	none := message("end_turn", textBlock(m{"books": []m{}}))
+	tooMany := slices.Repeat([]string{message("tool_use", search)}, maxTurns-1)
+
+	tests := []struct {
+		name      string
+		responses []string
+		calls     int
+		books     int
+		wantErr   error
+	}{
+		{"빈 책만 답하면 다시 답하게 한다", []string{message("tool_use", search), blank, good}, 3, 1, nil},
+		{"빈 책이 섞여도 다시 답하게 한다", []string{mixed, good}, 2, 1, nil},
+		{"다시 답하면서 검색해도 된다", []string{blank, message("tool_use", search), good}, 3, 1, nil},
+		{"다시 답한 것이 책 없음이면 받아들인다", []string{blank, none}, 2, 0, nil},
+		{"책이 없다는 답은 다시 묻지 않는다", []string{none}, 1, 0, nil},
+		{"두 번 모두 비었으면 오류다", []string{blank, blank, good}, 2, 0, ErrBlankTitle},
+		{"부르는 횟수의 상한에서 비었으면 오류다", append(tooMany, blank, good), maxTurns, 0, ErrBlankTitle},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			api := &fakeAPI{responses: tt.responses}
+			got, err := New(api, &fakeSearch{}, testTags).Extract(context.Background(), input)
+			if !errors.Is(err, tt.wantErr) || len(got) != tt.books || len(api.calls) != tt.calls {
+				t.Errorf("책 %d권, 호출 %d번, 오류 %v", len(got), len(api.calls), err)
+			}
+		})
+	}
+
+	// 다시 물을 때는 앞의 대화와 잘못된 답, 이유를 함께 보낸다.
+	api := &fakeAPI{responses: []string{message("tool_use", search), blank, good}}
+	if _, err := New(api, &fakeSearch{}, testTags).Extract(context.Background(), input); err != nil {
+		t.Fatal(err)
+	}
+	msgs := api.calls[2].Messages
+	last, _ := json.Marshal(msgs[len(msgs)-1])
+	if len(msgs) != 5 || msgs[3].Role != anthropic.BetaMessageParamRoleAssistant || !strings.Contains(string(last), ErrBlankTitle.Error()) {
+		t.Errorf("다시 묻는 메시지가 잘못되었다: %d개, %s", len(msgs), last)
+	}
+}
+
 func TestExtractStopsAfterTooManyToolCalls(t *testing.T) {
 	var responses []string
 	for range maxTurns + 1 {

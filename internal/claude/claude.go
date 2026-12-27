@@ -48,12 +48,16 @@ type Request struct {
 	Content []anthropic.BetaContentBlockParamUnion
 	// MaxTurns는 도구 호출을 포함해 Claude를 부르는 횟수의 상한이다.
 	MaxTurns int
+	// Check는 스키마에는 맞지만 쓸 수 없는 답을 가려낸다. 오류를 돌려주면 그 문구를 Claude에게 알리고 한 번만 다시 답하게 한다.
+	// 문구는 로그에도 남으므로 글 내용을 넣지 않는다. nil이면 확인하지 않는다.
+	Check func(text string) error
 }
 
 // Ask는 Claude가 답을 마칠 때까지 search_kyobo 호출을 처리하고, 답의 JSON 텍스트를 돌려준다.
-// 검색 결과에 나온 판본은 eds에 모은다. Claude가 거절하면 ErrRefused를 돌려준다.
+// 검색 결과에 나온 판본은 eds에 모은다. Claude가 거절하면 ErrRefused를 돌려주고, 다시 답한 것도 req.Check에 걸리면 그 오류를 돌려준다.
 func Ask(ctx context.Context, api MessageAPI, eds *Editions, req Request) (string, error) {
 	messages := []anthropic.BetaMessageParam{anthropic.NewBetaUserMessage(req.Content...)}
+	var rejected error
 	for range req.MaxTurns {
 		resp, err := api.New(ctx, params(req, messages))
 		if err != nil {
@@ -72,10 +76,27 @@ func Ask(ctx context.Context, api MessageAPI, eds *Editions, req Request) (strin
 			}
 			messages = append(messages, anthropic.NewBetaUserMessage(results...))
 		case anthropic.BetaStopReasonEndTurn:
-			return responseText(resp), nil
+			text := responseText(resp)
+			if req.Check == nil {
+				return text, nil
+			}
+			err := req.Check(text)
+			if err == nil {
+				return text, nil
+			}
+			if rejected != nil {
+				return "", fmt.Errorf("다시 요청해도 답이 잘못되었습니다: %w", err)
+			}
+			// 같은 대화에서 이어 가면 이미 한 검색을 되풀이하지 않는다.
+			rejected = err
+			messages = append(messages, resp.ToParam(), anthropic.NewBetaUserMessage(anthropic.NewBetaTextBlock(
+				"이 답은 쓸 수 없습니다: "+err.Error()+". 앞의 글과 검색 결과로 빠짐없이 다시 답하세요.")))
 		default:
 			return "", fmt.Errorf("예상하지 못한 stop_reason: %s", resp.StopReason)
 		}
+	}
+	if rejected != nil {
+		return "", fmt.Errorf("claude를 부르는 횟수의 상한(%d번) 안에 답을 고치지 못했습니다: %w", req.MaxTurns, rejected)
 	}
 	return "", fmt.Errorf("도구 호출이 %d번을 넘었습니다", req.MaxTurns)
 }
