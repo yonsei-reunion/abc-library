@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/anthropics/anthropic-sdk-go"
@@ -19,11 +20,13 @@ import (
 )
 
 const (
-	model     = "claude-opus-5-5"
+	model     = "claude-opus-5-6"
 	maxTokens = 16000
 	// maxCandidates는 search_kyobo가 한 번에 돌려주는 판본 수의 상한이다.
 	maxCandidates = 8
 	searchTool    = "search_kyobo"
+	// stopSchemaFailed는 답이 끝내 JSON 스키마에 맞지 않았다는 stop_reason이다. SDK에 아직 상수가 없다.
+	stopSchemaFailed anthropic.BetaStopReason = "schema_enforcement_failed"
 )
 
 // ErrRefused는 Claude가 요청 처리를 거절했다는 뜻이다(stop_reason이 refusal).
@@ -32,6 +35,9 @@ var ErrRefused = errors.New("claude가 처리를 거절했습니다")
 // ErrBlankTitle은 답의 books에 제목이 빈 책이 있다는 뜻이다. 책이 많은 글에서 책을 모두 빼고 빈 책 하나만 답할 때가 있다.
 // 빈 책만 버리면 책이 없는 글과 구별되지 않으므로 Request.Check에서 이 오류를 돌려준다. 문구는 다시 답하게 할 때 Claude에게도 보낸다.
 var ErrBlankTitle = errors.New("books에 제목이 빈 책이 있습니다. 다룬 책은 제목을 채워 모두 넣고, 다룬 책이 없을 때만 books를 빈 배열로 둡니다")
+
+// ErrSchema는 다시 요청해도 Claude의 답이 JSON 스키마에 맞지 않았다는 뜻이다(stop_reason이 schema_enforcement_failed).
+var ErrSchema = errors.New("claude의 답이 JSON 스키마에 맞지 않습니다")
 
 // MessageAPI는 Claude Messages API다. *anthropic.BetaMessageService가 구현한다.
 type MessageAPI interface {
@@ -69,9 +75,11 @@ func (r Request) logger() *slog.Logger {
 
 // Ask는 Claude가 답을 마칠 때까지 search_kyobo 호출을 처리하고, 답의 JSON 텍스트를 돌려준다.
 // 검색 결과에 나온 판본은 eds에 모은다. Claude가 거절하면 ErrRefused를 돌려주고, 다시 답한 것도 req.Check에 걸리면 그 오류를 돌려준다.
+// 답이 스키마에 맞지 않으면 버리고 같은 요청을 한 번만 다시 보낸다. 그래도 맞지 않으면 ErrSchema를 돌려준다.
 func Ask(ctx context.Context, api MessageAPI, eds *Editions, req Request) (string, error) {
 	messages := []anthropic.BetaMessageParam{anthropic.NewBetaUserMessage(req.Content...)}
 	var rejected error
+	var resent bool
 	for range req.MaxTurns {
 		resp, err := api.New(ctx, params(req, messages))
 		if err != nil {
@@ -80,6 +88,13 @@ func Ask(ctx context.Context, api MessageAPI, eds *Editions, req Request) (strin
 		switch resp.StopReason {
 		case anthropic.BetaStopReasonRefusal:
 			return "", ErrRefused
+		case stopSchemaFailed:
+			// 내용이 잘렸을 수 있으므로 답을 읽지도, 대화에 붙이지도 않고 그 안의 도구 호출도 처리하지 않는다.
+			if resent {
+				return "", ErrSchema
+			}
+			resent = true
+			req.logger().Warn("Claude의 답이 JSON 스키마에 맞지 않아 같은 요청을 다시 보낸다")
 		case anthropic.BetaStopReasonToolUse:
 			messages = append(messages, resp.ToParam())
 			var results []anthropic.BetaContentBlockParamUnion
@@ -146,14 +161,14 @@ func params(req Request, messages []anthropic.BetaMessageParam) anthropic.BetaMe
 	}
 }
 
+// responseText는 답의 JSON이 든 마지막 텍스트 블록이다. 앞의 텍스트 블록에는 JSON이 아닌 말이 있을 수 있다.
 func responseText(resp *anthropic.BetaMessage) string {
-	var b strings.Builder
-	for _, block := range resp.Content {
+	for _, block := range slices.Backward(resp.Content) {
 		if t, ok := block.AsAny().(anthropic.BetaTextBlock); ok {
-			b.WriteString(t.Text)
+			return t.Text
 		}
 	}
-	return b.String()
+	return ""
 }
 
 type searchInput struct {

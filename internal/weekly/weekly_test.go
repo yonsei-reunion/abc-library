@@ -62,7 +62,7 @@ type fakeTitles map[string]string
 func (f fakeTitles) Title(_ context.Context, u string) string { return f[u] }
 
 func message(stop string, content ...string) string {
-	return `{"id":"msg","type":"message","role":"assistant","model":"claude-opus-5-5","stop_reason":"` + stop +
+	return `{"id":"msg","type":"message","role":"assistant","model":"claude-opus-5-6","stop_reason":"` + stop +
 		`","content":[` + strings.Join(content, ",") + `],"usage":{"input_tokens":1,"output_tokens":1}}`
 }
 

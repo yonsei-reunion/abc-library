@@ -71,7 +71,7 @@
         </mxCell>
 
         <!-- Claude API -->
-        <mxCell id="claude" value="&lt;b&gt;Claude API&lt;/b&gt; (claude-opus-5-5)&lt;br&gt;&lt;div style=&quot;text-align:left;font-size:11px&quot;&gt;· 본문·댓글을 해석해서 다룬 책을 찾음&lt;br&gt;· 첨부 사진 OCR (책 표지, 책장 사진)&lt;br&gt;· 교보문고 검색 도구로 ISBN 확정&lt;br&gt;· 개인 정보를 뺀 언급 요약&lt;br&gt;· 관련 없는 링크 판정, 태그 선택&lt;/div&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FBE9E7;strokeColor=#D97757;fontSize=12;" vertex="1" parent="1">
+        <mxCell id="claude" value="&lt;b&gt;Claude API&lt;/b&gt; (claude-opus-5-6)&lt;br&gt;&lt;div style=&quot;text-align:left;font-size:11px&quot;&gt;· 본문·댓글을 해석해서 다룬 책을 찾음&lt;br&gt;· 첨부 사진 OCR (책 표지, 책장 사진)&lt;br&gt;· 교보문고 검색 도구로 ISBN 확정&lt;br&gt;· 개인 정보를 뺀 언급 요약&lt;br&gt;· 관련 없는 링크 판정, 태그 선택&lt;/div&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FBE9E7;strokeColor=#D97757;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="1170" y="320" width="270" height="140" as="geometry" />
         </mxCell>
 

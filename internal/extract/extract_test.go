@@ -66,7 +66,7 @@ func (f *fakeSearch) Product(_ context.Context, pid string) (kyobo.Edition, bool
 }
 
 func message(stop string, content ...string) string {
-	return `{"id":"msg","type":"message","role":"assistant","model":"claude-opus-5-5","stop_reason":"` + stop +
+	return `{"id":"msg","type":"message","role":"assistant","model":"claude-opus-5-6","stop_reason":"` + stop +
 		`","content":[` + strings.Join(content, ",") + `],"usage":{"input_tokens":1,"output_tokens":1}}`
 }
 
@@ -386,7 +386,7 @@ func TestExtractRequest(t *testing.T) {
 	}
 	req := string(body)
 	for _, want := range []string{
-		`"model":"claude-opus-5-5"`, `"effort":"medium"`, `"type":"json_schema"`, `"fallbacks":"default"`,
+		`"model":"claude-opus-5-6"`, `"effort":"medium"`, `"type":"json_schema"`, `"fallbacks":"default"`,
 		`"name":"search_kyobo"`, `"strict":true`, `"media_type":"image/jpeg"`, `게시일: 2026-10-21`,
 		`[3] 리뷰 https://blog.example.com/review`, `[1] (2026-10-21) 같은 작가의 '숨'도 좋아요`,
 		`링크 [5]  https://www.youtube.com/watch?v=abc`, `링크 [6] 알라딘 https://www.aladin.co.kr`, `[4]  https://bookshelf.example.com/숨/`, `[2] (2026-10-21) 다음 모임 언제예요?`, `"enum":["AI","SF","과학"`, `모임 주제 태그(AI, SF, 과학)`,
@@ -452,6 +452,45 @@ func TestExtractAsksAgainForBlankTitle(t *testing.T) {
 	last, _ := json.Marshal(msgs[len(msgs)-1])
 	if len(msgs) != 5 || msgs[3].Role != anthropic.BetaMessageParamRoleAssistant || !strings.Contains(string(last), claude.ErrBlankTitle.Error()) {
 		t.Errorf("다시 묻는 메시지가 잘못되었다: %d개, %s", len(msgs), last)
+	}
+}
+
+func TestExtractResendsWhenSchemaFails(t *testing.T) {
+	const search = `{"type":"tool_use","id":"tu_1","name":"search_kyobo","input":{"query":"당신 인생의 이야기"}}`
+	failed := message("schema_enforcement_failed", `{"type":"text","text":"{\"books\":[{\"title\":"}`, search)
+	good := message("end_turn", `{"type":"text","text":"정리했습니다."}`,
+		textBlock(m{"books": []m{found("당신 인생의 이야기", "", []string{}, "요약", nil)}}))
+
+	for _, tt := range []struct {
+		name      string
+		responses []string
+		calls     int
+		books     int
+		wantErr   error
+	}{
+		{"한 번 실패하면 다시 보낸다", []string{failed, good}, 2, 1, nil},
+		{"내용이 비어도 다시 보낸다", []string{message("schema_enforcement_failed"), good}, 2, 1, nil},
+		{"검색한 뒤에 실패해도 다시 보낸다", []string{message("tool_use", search), failed, good}, 3, 1, nil},
+		{"두 번 실패하면 오류다", []string{failed, failed, good}, 2, 0, claude.ErrSchema},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			api, ks := &fakeAPI{responses: tt.responses}, &fakeSearch{}
+			in := input
+			in.Links = nil
+			got, err := New(api, ks, testTags).Extract(context.Background(), in)
+			if !errors.Is(err, tt.wantErr) || len(got) != tt.books || len(api.calls) != tt.calls {
+				t.Fatalf("책 %d권, 호출 %d번, 오류 %v", len(got), len(api.calls), err)
+			}
+			// 실패한 답은 대화에 붙이지 않고, 그 안의 도구 호출도 처리하지 않는다.
+			wantSearches := 0
+			if len(tt.responses) == 3 && tt.wantErr == nil {
+				wantSearches = 1
+			}
+			msgs := len(api.calls[len(api.calls)-1].Messages)
+			if len(ks.queries) != wantSearches || msgs != 1+2*wantSearches {
+				t.Errorf("검색 %d번, 메시지 %d개", len(ks.queries), msgs)
+			}
+		})
 	}
 }
 
